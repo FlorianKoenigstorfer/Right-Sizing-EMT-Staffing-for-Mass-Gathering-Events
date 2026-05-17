@@ -1,0 +1,6 @@
+.Rhistory
+/notebooks/catboost_info
+/notebooks/.ipynb_checkpoints
+/notebooks/.logs.log
+/models
+/figures

@@ -1,4 +1,4 @@
-# Right-Sizing-EMT-Staffing-for-Mass-Gathering-Events
+# Right Sizing EMT Staffing for Mass Gathering Events
 
 This is a sanitized reconstruction of a model / prototype I built for a national emergency-medical-services provider; the real dataset and client are withheld for privacy. The synthetic dataset reproduces the published distributions so the methodology is fully reviewable.
 The notebooks in this project attempt to answer the following question: Can event-level planning attributes (known in advance) be used to right-size on-site EMT staffing and trigger hospital coordination for mass-gathering events — well enough to correct the mismatches found in current volunteer-roster-based practice?

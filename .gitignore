@@ -1,6 +1,7 @@
-.Rhistory
-/notebooks/catboost_info
-/notebooks/.ipynb_checkpoints
-/notebooks/.logs.log
-/models
-/figures
+.env
+.ipynb_checkpoints/
+__pycache__/
+data/processed/
+data/outputs/
+catboost_info/
+logs.log

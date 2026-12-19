@@ -1,76 +1,136 @@
 # Right Sizing EMT Staffing for Mass Gathering Events
 
-This is a sanitized reconstruction of a model / prototype I built for a national emergency-medical-services provider; the real dataset and client are withheld for privacy. The synthetic dataset reproduces the published distributions so the methodology is fully reviewable.
-The notebooks in this project attempt to answer the following question: Can event-level planning attributes (known in advance) be used to right-size on-site EMT staffing and trigger hospital coordination for mass-gathering events — well enough to correct the mismatches found in current volunteer-roster-based practice?
+Notebooks that predict first-aid and hospital-transport demand of mass gatherings from event-level planning attributes and turn the prediction into a banded EMT staffing recommendation.
 
-**Author:** Florian Königstorfer
+## Problem & Solution
 
-## Problem & Operational Context
-In Austria, organizers of large public events — such as soccer matches, parades, and balls — are legally required to have paramedics on site once the event exceeds a certain size, so that medical emergencies can be handled quickly and effectively. These events are staffed primarily by volunteer paramedics from emergency medical service (EMS) providers such as the Austrian Red Cross or the Samariterbund. The main task of the on-scene paramedics is to stabilize patients and arrange safe transport to a hospital. On-scene medical treatment is minimal and generally limited to what is necessary to prepare a patient for transport.
+Austrian organisers of large events must have paramedics on site, mostly volunteers who drop out when their shifts are consistently too heavy. The notebooks ask whether workload (patient presentations, hospital transports) can be estimated before the event and converted into a defensible EMT headcount: EDA of the current roster, a CART replication of Scheers et al. (2022), a PyCaret model-class search, and a staffing calculator.
 
-One challenge is that volunteer paramedics may stop volunteering if their per-shift workload is consistently too high, or if they are repeatedly assigned to demanding, high-workload events. To address this challenge, the workload of each mass gathering should be estimated in advance. This project applies machine learning to two questions:
--) Can the workload of mass gatherings be estimated in advance?
--) Can an optimal number of volunteer paramedics be calculated?
+> **Warning:** the dataset is **synthetic**. Results describe the modelling pipeline, not real events, and must not be used for operational planning.
 
-## Solution
+## Quick Start
 
-This project addresses that gap on a synthetic event-level dataset of 2,000 Belgian-style mass gatherings. The dataset is **synthetic** and must not be used for operational planning. It was constructed to follow the marginal distributions and tree-implied conditional means of Scheers et al. (2022), augmented with a `Num_EMTs` column to support the workload analysis. Effect sizes are calibrated to published estimates from the mass-gathering medicine literature (Arbon et al., 2001; Locoh-Donou et al., 2016; Milsten et al., 2002).
+Requirements: Docker with Compose, no GPU. The image is Python 3.11 (PyCaret 3.3.2 supports 3.9–3.11 only). The only setting is `JUPYTER_PASSWORD` in `.env`.
 
-The questions are answered across five notebooks, each focusing on a separate but related set of questions.
+```bash
+cp .env.example .env          # then set JUPYTER_PASSWORD in .env
+docker compose up --build
+```
 
-### `01_eda.ipynb` — Roster vs. workload mismatch
-
-> Does the existing roster of volunteer EMTs match event-specific workload and risk, and if not, where is the mismatch?
-
-- **No — the EMT roster does not match event-specific workload and risk, and the mismatch is systematic.**
-- EMT staffing scales with event duration but ignores per-capita demand: it is allocated mainly to city-festival, outdoor, and unbounded events, whereas the heaviest per-EMT workload falls on indoor EDM, outdoor EDM, and outdoor music events.
-- The clearest mismatch is on transport burden — the highest-TTHR events (indoor EDM) receive roughly 76% fewer EMTs than the dataset average — and on the bounded/unbounded axis, where the busier events are staffed several times more thinly than the quieter ones.
-
-### `02_cart_modeling.ipynb` — CART replication of Scheers et al. (2022)
-
-> Can event-level planning attributes predict medical resource demand at mass-gathering events well enough to size first-aid and ambulance/hospital capacity in advance? A replication of the training pipeline presented by Scheers et al. (2022).
-
-- **Event-level planning attributes predict medical demand well enough for coarse capacity triage, but not as point estimates.**
-- The chained PPR→TTHR pipeline replicates Scheers et al. (2022) faithfully — the same nine predictors, the `cp = 0.01` / 128-combination grid, 10-fold CV, and predicted-PPR-as-input. The flat hyperparameter heatmap is an inherited weakness, not a replication bug: the paper's own published trees are far shallower than the grid's minimum searched depth of 8, so the 128-combination sweep was non-binding for the original authors too.
-
-### `02b_cart_modeling_improved.ipynb` — CART replication with improved methodology
-
-> Can event-level planning attributes predict medical resource demand at mass-gathering events well enough to size first-aid and ambulance/hospital capacity in advance? An improved replication of the training pipeline presented by Scheers et al. (2022).
-
-- **Re-running the chained CART pipeline with improved methodology does not rescue it.** The trees still fit only modestly (PPR R² 0.62, TTHR R² 0.46), function purely as within-category lookup tables with no extrapolation ability (leave-one-category-out R² of −36.4 and −2.1), and severely under-predict 22–29% of events — so they remain unsuitable as general predictors despite the dominant `mg_category` signal being genuine.
-- Of the six methodology corrections, only two — reporting operational metrics and adding the leave-one-category-out (GroupKFold) check — materially changed the interpretation. The other four (`ccp_alpha` pruning, the `min_samples_leaf` floor, bootstrap stability, stratified CV) were correctness fixes that confirmed the original trees were structurally sound, and that two of the original's stated worries (the chained-model label leak and the small-sample "worst-case" leaf) were less damaging than feared.
-- Bootstrap diagnostics showed `mg_category` wins the root in 100/100 resamples for both trees, but tree size and leaf values are loosely determined. The leak-corrected TTHR R² came out at 0.459 — essentially identical to the original's leaked figure — confirming the leak was real in principle but immaterial in magnitude.
-
-### `03_pycaret_modeling.ipynb` — Can a different model class beat CART?
-
-> Holding the feature set fixed, can a different model class beat the published CART tree from Scheers et al. (2022)?
-
-- **A PyCaret model-class search does not beat the improved CART** — its best estimator (Gradient Boosting) matches the CART's accuracy on identical folds.
-- On identical CV folds, Gradient Boosting is fractionally ahead of the CART for PPR (R² 0.636 vs 0.621) and fractionally behind for TTHR (R² 0.439 vs 0.460), with all differences small enough to be fold-to-fold noise.
-- Both model classes still severely mis-staff roughly one event in five to one in three, and both fail the leave-one-category-out test (PPR LOCO R² ≈ −34, TTHR ≈ −1 to −2) — confirming that the ceiling is set by the data and feature set rather than the choice of estimator.
-
-### `04_staffing_calculator.ipynb` — Translating predictions into staffing numbers
-
-> How many Emergency Medical Technicians (EMTs) should be staffed at three given (example) mass-gathering events?
-
-- **The staffing calculator converts predicted PPR into per-event minimum-EMT recommendations of 3, 2, and 55** across the three test scenarios — showing that attendance, not the per-capita rate, drives the headcount, and that the planned 25 EMTs leave the high-demand EDM festival roughly 30 EMTs short.
+- Open http://127.0.0.1:8888 and log in with the `JUPYTER_PASSWORD` you set.
+- Open `notebooks/01_eda.ipynb`.
+- Stop with `docker compose down`.
 
 ## Usage
 
-Run the notebooks in order:
+Run in order 01 → 02 → 02b → 03 → 04. 03 reads `cart_reference_metrics.json` and 04 reads the models and holdout predictions, both written by 02b.
 
-- `notebooks/01_eda.ipynb` — workload imbalance, demand-side drivers, and the supply-side mismatch.
-- `notebooks/02_cart_modeling.ipynb` — Python replication of the Scheers et al. (2022) CART pipeline for PPR and TTHR.
-- `notebooks/02b_cart_modeling_improved.ipynb` — improved CART replication with `ccp_alpha` pruning, bootstrap stability, OOF chained features, and operational metrics; see notebook for the issues addressed.
-- `notebooks/03_pycaret_modeling.ipynb` — does a PyCaret model-class search beat the improved CART tree? Uses ordinal integer encoding for ordered variables, a stratified train/holdout split, and the same controlled `StratifiedKFold` + `GroupKFold` evaluation as 02b (operational metrics, leave-one-category-out R²) so the PyCaret-vs-CART benchmark is on identical folds and metric definitions; the chained `predicted_PPR` is built leak-free via `cross_val_predict`.
-- `notebooks/04_staffing_calculator.ipynb` — Staffing calculator.
+- `01_eda.ipynb`: does the EMT roster match event workload and risk? No. Median workload per EMT per day spans 1.7 (outdoor city festival) to 61.1 (indoor EDM); the top-5% TTHR events get 14.3 EMTs on average vs 58.7 for the rest.
+- `02_cart_modeling.ipynb`: can the Scheers et al. (2022) CART pipeline be replicated? Yes, but the 128-cell grid is degenerate: every cell gives the same tree (PPR 6 leaves, CV R² 0.614; TTHR 8 leaves, CV R² 0.459).
+- `02b_cart_modeling_improved.ipynb`: does a corrected methodology rescue the CART? No. Out-of-fold R² 0.621 (PPR) and 0.459 (TTHR), 22.4% / 29.4% severely under-predicted, leave-one-category-out R² −36.4 / −2.1.
+- `03_pycaret_modeling.ipynb`: can another model class beat the CART? No. Gradient Boosting wins both leaderboards: R² 0.636 (PPR) vs 0.621 and 0.439 (TTHR) vs 0.459 for the CART; leave-one-category-out R² −34.1 / −0.88.
+- `04_staffing_calculator.ipynb`: how many EMTs for three example events? Required EMTs (low / expected / high) are 2 / 2 / 5 (planned 12), 1 / 2 / 3 (planned 5) and 34 / 55 / 123 (planned 25): only the 100k outdoor EDM festival is under-staffed, in every band.
+
+Pre-publish check (executes all notebooks in order; the 1800 s cell timeout is set in 03's notebook metadata):
+
+```bash
+docker compose run --rm jupyter pytest --nbmake notebooks/
+```
+
+## Data
+
+### Source and acquisition
+
+- 2,000 synthetic events built to follow the marginal distributions and tree-implied conditional means of Scheers et al. (2022, BMC Public Health, CC BY 4.0), with an added `Num_EMTs` column and effect sizes calibrated to Arbon et al. (2001), Locoh-Donou et al. (2016) and Milsten et al. (2002).
+- The generator is not in this repo. TODO (Florian): how and when the dataset was generated
+- TODO (Florian): licence of the synthetic dataset
+
+References:
+
+- Arbon, P., Bridgewater, F. H., & Smith, C. (2001). Mass gathering medicine: A predictive model for patient presentation and transport rates. *Prehospital and Disaster Medicine*, *16*(3), 150–158. https://doi.org/10.1017/S1049023X00025905
+- Locoh-Donou, S., Yan, G., Berry, T., O'Connor, R., Sochor, M., Charlton, N., & Brady, W. (2016). Mass gathering medicine: Event factors predicting patient presentation rates. *Internal and Emergency Medicine*, *11*(5), 745–752. https://doi.org/10.1007/s11739-015-1387-1
+- Milsten, A. M., Maguire, B. J., Bissell, R. A., & Seaman, K. G. (2002). Mass-gathering medical care: A review of the literature. *Prehospital and Disaster Medicine*, *17*(3), 151–162. https://doi.org/10.1017/S1049023X00000388
+- Scheers, H., Van Remoortel, H., Lauwers, K., Gillebeert, J., Stroobants, S., Vranckx, P., De Buck, E., & Vandekerckhove, P. (2022). Predicting medical usage rate at mass gathering events in Belgium: Development and validation of a nonlinear multivariable regression model. *BMC Public Health*, *22*, 173. https://doi.org/10.1186/s12889-022-12580-8
+- Wolin, J., & Friedman, M. S. (2023). EMS mass gatherings. In *StatPearls*. StatPearls Publishing. https://www.ncbi.nlm.nih.gov/books/NBK597369/
+
+### Formats
+
+xlsx sheet `Event Data` (the file also has the sheets `README` and `Summary by MG`, not read by the code) → csv / json in `data/processed/` → pkl and png in `data/outputs/`.
+
+### Schema and assumptions
+
+One row per event edition, 19 columns plus one derived column. Descriptions follow the `README` sheet of the xlsx.
+
+| Column | dtype as loaded | Unit / allowed values | Description |
+|---|---|---|---|
+| `event_id` | string | EV0001 … EV2000, unique | synthetic event id, not used by the models |
+| `mg_category` | category | city festival, indoor dance, indoor EDM, outdoor EDM, outdoor music, sports event | mass-gathering category |
+| `attendance` | int | 2,035 – 1,498,590 persons | cumulative attendees over the whole event |
+| `n_days` | int | 1 – 4 days | event duration |
+| `n_days_class` | ordered category | 1, 2, 3+ | `n_days` bucketed as in the paper's tree |
+| `age_class` | category | children (<16), young adults (16–30), middle adults (>30), mixed/family | dominant crowd age |
+| `timing` | category | day, night, day+night | time of day |
+| `indoor_outdoor` | category | indoor, outdoor | venue type |
+| `bounded_unbounded` | category | bounded, unbounded | venue has a fixed perimeter or not |
+| `camping` | category | no, yes | on-site camping |
+| `alcohol` | ordered category | none, limited, unlimited | alcohol availability |
+| `season` | category | winter, spring, summer, autumn | used to draw temperature, not a model input |
+| `temp_max_C` | float | −5.0 – 36.0 °C | daily maximum temperature |
+| `humidity_pct` | int | 30 – 100 % | mean daytime relative humidity |
+| `distance_hospital_km` | float | 0.8 – 45.0 km | road distance to the nearest emergency department |
+| `time_hospital_min` | float | 3.0 – 59.2 min | estimated ambulance transport time |
+| `PPR_per_10000` | float | 1.0 – 646.3 | patient presentations per 10,000 attendees (outcome) |
+| `TTHR_per_10000` | float | 0.0 – 15.85 | transports to hospital per 10,000 attendees (outcome) |
+| `Num_EMTs` | int | 1 – 448 EMTs | EMTs deployed concurrently |
+| `attendance_class` | ordered category | <10000, 10000-20000, 20000-30000, 30000-100000, 100000-1000000, >1000000 | **derived in the loader** from `attendance` (left-closed bins), not in the xlsx |
+
+The code assumes without checking:
+
+- no missing values (none in the file today);
+- the category sets above are complete: an unseen value silently becomes NaN;
+- `n_days` ≥ 1 and `Num_EMTs` ≥ 1, because workload ratios divide by them;
+- the sheet is named `Event Data` and the column names are as above.
+
+### Sensitivity
+
+Synthetic, no personal data, not for operational planning. The original client data is withheld.
+
+### Physical location
+
+Plain in-repo folders. `data/raw/` is tracked because it is the only copy of the dataset; `data/processed/` and `data/outputs/` are gitignored and regenerated by the notebooks. CatBoost also writes `catboost_info/` next to the notebooks (gitignored).
+
+### Layout
+
+| Path | Written by | Read by |
+|---|---|---|
+| `data/raw/Scheers_2022_synthetic_dataset_with_EMTs.xlsx` | — | all notebooks |
+| `data/processed/cart_holdout_predictions.csv` | 02b | 04 |
+| `data/processed/cart_reference_metrics.json` | 02b | 03 |
+| `data/outputs/models/ppr_cart.pkl`, `tthr_cart.pkl` | 02b | 04 |
+| `data/outputs/models/best_ppr_model.pkl`, `best_tthr_model.pkl` | 03 | — |
+| `data/outputs/figures/eda/` | 01 | — |
+| `data/outputs/figures/cart/` | 02 | — |
+| `data/outputs/figures/cart_improved/` | 02b | — |
+| `data/outputs/figures/pycaret/` | 03 | — |
+| `data/outputs/logs.log` | PyCaret (03) | — |
 
 ## Project Structure
 
 ```
 .
+├── Dockerfile
+├── compose.yaml
+├── requirements.txt
+├── .env                    (local, gitignored; copy of .env.example)
+├── .env.example
+├── .dockerignore
+├── .gitignore
+├── LICENSE
+├── README.md
 ├── data/
-│   └── Scheers_2022_synthetic_dataset_with_EMTs.xlsx
+│   ├── raw/Scheers_2022_synthetic_dataset_with_EMTs.xlsx
+│   ├── processed/          (generated)
+│   └── outputs/            (generated: figures/, models/, logs.log)
 ├── notebooks/
 │   ├── 01_eda.ipynb
 │   ├── 02_cart_modeling.ipynb
@@ -78,35 +138,15 @@ Run the notebooks in order:
 │   ├── 03_pycaret_modeling.ipynb
 │   └── 04_staffing_calculator.ipynb
 ├── src/
-│   ├── data_loader.py
-│   ├── preprocessing.py
-│   ├── cart_grid.py
-│   ├── cart_improvements.py
-│   ├── importance.py
-│   ├── eda_helpers.py
-│   ├── prediction_helpers.py
-│   └── evaluation_helpers.py
-├── models/
-├── figures/
-│   ├── eda/
-│   ├── cart/
-│   └── pycaret/
-├── requirements.txt
-└── README.md
+│   ├── __init__.py
+│   ├── helpers.py          (paths, schema, loading, CART, CV, metrics, staffing calculator)
+│   └── plots.py            (every figure, save_fig, OLS diagnostics)
+├── MedTRIS_Medical Triage and Registration Informatics System_A Web-based Client Server System for the Registration of Patients Being Treated in First Aid Posts at Public Events and Mass Gatherings.pdf
+└── Predicting medical usage rate at mass gathering events in Belgium.pdf
 ```
 
-## References
+`src/` has exactly two modules. A single file would be about 1,000 lines, so the size exception applies; `plots.py` imports `helpers.py`, never the reverse.
 
-Arbon, P., Bridgewater, F. H., & Smith, C. (2001). Mass gathering medicine: A predictive model for patient presentation and transport rates. *Prehospital and Disaster Medicine*, *16*(3), 150–158. https://doi.org/10.1017/S1049023X00025905
+## License
 
-Locoh-Donou, S., Yan, G., Berry, T., O'Connor, R., Sochor, M., Charlton, N., & Brady, W. (2016). Mass gathering medicine: Event factors predicting patient presentation rates. *Internal and Emergency Medicine*, *11*(5), 745–752. https://doi.org/10.1007/s11739-015-1387-1
-
-Milsten, A. M., Maguire, B. J., Bissell, R. A., & Seaman, K. G. (2002). Mass-gathering medical care: A review of the literature. *Prehospital and Disaster Medicine*, *17*(3), 151–162. https://doi.org/10.1017/S1049023X00000388
-
-Scheers, H., Van Remoortel, H., Lauwers, K., Gillebeert, J., Stroobants, S., Vranckx, P., De Buck, E., & Vandekerckhove, P. (2022). Predicting medical usage rate at mass gathering events in Belgium: Development and validation of a nonlinear multivariable regression model. *BMC Public Health*, *22*, 173. https://doi.org/10.1186/s12889-022-12580-8
-
-Wolin, J., & Friedman, M. S. (2023). EMS mass gatherings. In *StatPearls*. StatPearls Publishing. https://www.ncbi.nlm.nih.gov/books/NBK597369/
-
-## Notice
-
-All rights reserved. This repository is provided for review and reference only. No part of this code or its derivatives may be used, copied, modified, distributed, sublicensed, or incorporated into any work — in whole or in part, in any form, by any means — without prior written permission from the author. No license, express or implied, is granted under any patent, copyright, trade secret, or other intellectual-property right.
+MIT, see `LICENSE`. The licence does not cover the third-party sources cited under Data (the Scheers et al. data basis, the reference papers and the two PDFs in the repo root), which keep their own terms.
